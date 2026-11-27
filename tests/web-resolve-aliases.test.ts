@@ -174,12 +174,87 @@ test("next.config aliases are exact string-to-string entries (no wildcard, no co
 
 test("the Turbopack aliases cover the Web graph exactly, without collision", () => {
   // Entries: the app plus the one T2 service the app is allowed to import
-  // (it is not reachable from src/app/ until S3 adds a page that imports it).
+  // (it is not reachable from src/app/ until S3 adds a page that imports it),
+  // and the Markdown renderer facade (S2-D03), for the same reason.
   const entries = [
     ...listSourceFiles(path.join(root, "src", "app")),
     path.join(root, "src", "services", "public-publications.ts"),
+    path.join(root, RENDERER_ENTRY),
   ];
   assert.deepEqual(checkAliases(root, entries, aliases), []);
+});
+
+// --- T4-P3/S2: Markdown renderer ---------------------------------------------
+
+const RENDERER_ENTRY = "src/markdown/render-section.ts";
+const T2_ENTRY = "src/services/public-publications.ts";
+
+// The four S1 aliases (T4-S1-RESOLVE-01), which S2 must keep unchanged.
+const S1_ALIASES = {
+  "../../db/public-views.js": "./db/public-views.ts",
+  "../repositories/public-database.js": "./src/repositories/public-database.ts",
+  "../repositories/public-publications.js":
+    "./src/repositories/public-publications.ts",
+  "./public-database.js": "./src/repositories/public-database.ts",
+};
+
+// The aliases the renderer graph needs: one per ".js" runtime import of its modules.
+const RENDERER_ALIASES = {
+  "./link-destination.js": "./src/markdown/link-destination.ts",
+  "./section-tree.js": "./src/markdown/section-tree.ts",
+};
+
+function subset(keys: string[]): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(aliases).filter(([key]) => keys.includes(key)),
+  );
+}
+
+test("S2: the four S1 aliases are preserved exactly", () => {
+  assert.deepEqual(subset(Object.keys(S1_ALIASES)), S1_ALIASES);
+});
+
+test("S2: the configured aliases are exactly the S1 aliases plus the renderer aliases", () => {
+  assert.deepEqual(aliases, { ...S1_ALIASES, ...RENDERER_ALIASES });
+});
+
+test("S2: the renderer facade, analysed alone, needs exactly its two aliases", () => {
+  const entries = [path.join(root, RENDERER_ENTRY)];
+  const { occurrences, unparsable } = collectJsSpecifiers(root, entries);
+  assert.deepEqual(unparsable, []);
+  // Each occurrence: importer, specifier and the file it really means.
+  assert.deepEqual(
+    occurrences
+      .map((o) => `${o.importer} ${o.specifier} -> ${o.tsTarget}`)
+      .sort(),
+    [
+      "src/markdown/render-section.ts ./section-tree.js -> ./src/markdown/section-tree.ts",
+      "src/markdown/section-tree.ts ./link-destination.js -> ./src/markdown/link-destination.ts",
+    ],
+  );
+  // Exhaustive, no stale entry, targets exist, no collision.
+  assert.deepEqual(
+    checkAliases(root, entries, subset(Object.keys(RENDERER_ALIASES))),
+    [],
+  );
+  // Without its aliases the renderer graph is reported as unresolved.
+  assert.deepEqual(checkAliases(root, entries, {}), [
+    'missing alias for "./section-tree.js"',
+    'missing alias for "./link-destination.js"',
+  ]);
+});
+
+test("S2: the T2 and renderer graphs need disjoint alias sets", () => {
+  // The T2 closure still needs exactly the S1 aliases, and the renderer aliases are
+  // not reached from it (no stale or colliding meaning across the two graphs).
+  assert.deepEqual(
+    checkAliases(
+      root,
+      [path.join(root, T2_ENTRY)],
+      subset(Object.keys(S1_ALIASES)),
+    ),
+    [],
+  );
 });
 
 // --- Self-checks: the test fails when it should ----------------------------

@@ -1,6 +1,7 @@
 import { parseDocument } from "yaml";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Root, RootContent } from "mdast";
+import { isAllowedLinkDestination } from "../markdown/link-destination.js";
 import {
   ContentValidationError,
   type ParsedContent,
@@ -204,16 +205,7 @@ export function parseContent(input: string, file: string): ParsedContent {
         "Les images du corps sont différées ; utiliser une référence média.",
       );
     if (node.type === "link" || node.type === "definition") {
-      const url = node.url;
-      if (
-        /[\u0000-\u0020\u007f\\]/.test(url) ||
-        !(
-          /^https?:\/\//i.test(url) ||
-          /^mailto:/i.test(url) ||
-          /^\/(?!\/)/.test(url) ||
-          /^#/.test(url)
-        )
-      )
+      if (!isAllowedLinkDestination(node.url))
         fail("Markdown", "URL non autorisée.");
     }
     if ("children" in node)

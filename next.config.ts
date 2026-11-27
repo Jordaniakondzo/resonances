@@ -15,10 +15,21 @@ const t2SpecifierAliases = {
   "./public-database.js": "./src/repositories/public-database.ts",
 };
 
+// The Markdown renderer (T4-P3/S2) follows the same NodeNext ".js" convention, so
+// its two internal runtime imports need the same exact aliases. They are listed
+// separately to keep each set reviewable; tests/web-resolve-aliases.test.ts checks
+// the merged list (exhaustive, collision-free, S1 entries unchanged).
+const rendererSpecifierAliases = {
+  "./link-destination.js": "./src/markdown/link-destination.ts",
+  "./section-tree.js": "./src/markdown/section-tree.ts",
+};
+
 const nextConfig: NextConfig = {
   // The Web app uses its own tsconfig; the root tsconfig.json keeps the Node/editorial context.
   typescript: { tsconfigPath: "tsconfig.web.json" },
-  turbopack: { resolveAlias: t2SpecifierAliases },
+  turbopack: {
+    resolveAlias: { ...t2SpecifierAliases, ...rendererSpecifierAliases },
+  },
   poweredByHeader: false,
   // `next dev` would otherwise append a generated block to the project's AGENTS.md.
   agentRules: false,

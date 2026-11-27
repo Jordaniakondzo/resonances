@@ -110,6 +110,8 @@ Liens autorisés : HTTP(S), mailto, chemins commençant par un seul `/`, ancres 
 
 Ce validateur ne prouve ni la qualité littéraire, ni les droits, ni l’existence du fichier média, ni la sécurité d’un futur renderer. Résoudre un UUID de média prouve seulement l’existence de sa ligne ; les métadonnées de publication/provenance doivent encore être vérifiées avant un import de production.
 
+Précision du 27 novembre 2026 (T4-P3/S2, documentaire, sans changement de règle) : la règle des liens ci-dessus est désormais définie une seule fois dans `src/markdown/link-destination.ts` (`isAllowedLinkDestination`), extraite à l’identique ; ce validateur l’appelle sans changement de comportement ni de diagnostic. Le renderer public des sections (`src/markdown/render-section.ts`) applique sa propre politique, indépendante de ce validateur : HTML brut et images supprimés avec diagnostic, liens refusés réduits à leur libellé, H1/H2 rendus en paragraphes, définitions résolues localement à chaque section. Il ne relâche aucune règle de ce contrat et ne rend pas acceptable un contenu que ce validateur refuse. Détails, différences connues (définitions imbriquées) et limites : `docs/RESONANCES-V1-T4-S2-NOTES.md`.
+
 ## SQL avant Drizzle
 
 ```sql

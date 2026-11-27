@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -11,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { parse as parseModule } from "@babel/parser";
 import {
   analyseFile,
   analyseSource,
@@ -493,6 +495,360 @@ test("the allowlisted client error boundary imports no local module", () => {
       `${relative} must not import local modules`,
     );
   }
+});
+
+// --- Markdown renderer (T4-P3/S2, S2-D03) ------------------------------------
+//
+// The public renderer facade is declared as an independent root, like the T2
+// service: its real closure is checked even while no page imports it (S3).
+// Two policies apply to it:
+//   1. the general S1 policy of the app zone (it is meant for Server Components);
+//   2. a renderer-specific deny-by-default policy: the closure is exactly
+//      RENDERER_MODULES, packages are listed explicitly, and no environment
+//      access, sensitive construct or client directive is admitted. This is what
+//      keeps T2, the private D03 engine, PostgreSQL and secrets out of it: the app
+//      zone alone would still allow reaching src/editorial/parse.ts, for example.
+//
+// The shared S1 analysis records type-only imports as edges too (stricter). To
+// prove that the closure is made of real runtime dependencies, and not only of
+// imports erased at compile time, runtimeImports() below lists the value imports
+// separately. It does not change the S1 analyser.
+
+const RENDERER_ENTRY = "src/markdown/render-section.ts";
+
+// Deny-by-default list of the modules the renderer closure must be made of.
+const RENDERER_MODULES = [
+  RENDERER_ENTRY,
+  "src/markdown/section-tree.ts",
+  "src/markdown/link-destination.ts",
+];
+
+// Packages the renderer may import at runtime, and type-only packages.
+const RENDERER_RUNTIME_PACKAGES = ["react", "mdast-util-from-markdown"];
+const RENDERER_TYPE_PACKAGES = ["mdast"];
+
+// Areas the renderer must never reach, whatever the allowlist says (defence in
+// depth, and readable intent): T2, repositories, D03, scripts and the database.
+const RENDERER_FORBIDDEN_PREFIXES = [
+  "src/services/",
+  "src/repositories/",
+  "src/editorial/",
+  "db/",
+  "scripts/",
+  "drizzle",
+];
+
+// Value (runtime) import specifiers of a TypeScript module: `import type`,
+// imports whose specifiers are all `type`, and `export type ... from` are erased
+// by the compiler and therefore skipped.
+function runtimeImports(file: string): string[] {
+  const program = parseModule(readFileSync(file, "utf8"), {
+    sourceType: "module",
+    plugins: ["typescript"],
+    errorRecovery: false,
+  }).program;
+  const specifiers: string[] = [];
+  for (const statement of program.body) {
+    if (statement.type === "ImportDeclaration") {
+      if (statement.importKind === "type") continue;
+      const values = statement.specifiers.filter(
+        (specifier) =>
+          specifier.type !== "ImportSpecifier" ||
+          specifier.importKind !== "type",
+      );
+      // `import "x"` (no specifier) is a runtime side-effect import.
+      if (statement.specifiers.length > 0 && values.length === 0) continue;
+      specifiers.push(statement.source.value);
+    } else if (
+      (statement.type === "ExportNamedDeclaration" ||
+        statement.type === "ExportAllDeclaration") &&
+      statement.source
+    ) {
+      if (statement.exportKind === "type") continue;
+      specifiers.push(statement.source.value);
+    }
+  }
+  return specifiers;
+}
+
+interface RendererScan {
+  // Repo-relative modules reached through any import (the S1 analysis).
+  closure: string[];
+  // Repo-relative modules reached through runtime imports only.
+  runtimeClosure: string[];
+  runtimePackages: string[];
+  problems: string[];
+}
+
+function scanRenderer(root: string, entry: string): RendererScan {
+  const toRepoPath = (absolute: string) =>
+    path.relative(root, absolute).split(path.sep).join("/");
+  const problems: string[] = [];
+  const packages = new Set<string>();
+
+  const walk = (
+    specifiersOfFile: (file: string) => string[],
+    onFile: (file: string, repoPath: string) => void,
+  ): string[] => {
+    const seen = new Set<string>();
+    const queue = [path.join(root, entry)];
+    while (queue.length > 0) {
+      const file = queue.pop()!;
+      if (seen.has(file)) continue;
+      seen.add(file);
+      const repoPath = toRepoPath(file);
+      onFile(file, repoPath);
+      for (const specifier of specifiersOfFile(file)) {
+        if (!specifier.startsWith(".")) continue;
+        const resolved = resolveRelative(file, specifier);
+        const target = toRepoPath(
+          resolved ?? path.resolve(path.dirname(file), specifier),
+        );
+        if (RENDERER_FORBIDDEN_PREFIXES.some((p) => target.startsWith(p)))
+          problems.push(`${repoPath}: renderer reaches forbidden ${target}`);
+        if (!RENDERER_MODULES.includes(target))
+          problems.push(`${repoPath}: renderer reaches unlisted ${target}`);
+        if (resolved && RENDERER_MODULES.includes(target)) queue.push(resolved);
+      }
+    }
+    return [...seen].map(toRepoPath).sort();
+  };
+
+  // 1. Every import, as seen by the shared S1 analysis.
+  const closure = walk(
+    (file) => {
+      const analysis = analyseFile(file);
+      return analysis.parseError === undefined ? specifiersOf(analysis) : [];
+    },
+    (file, repoPath) => {
+      const analysis = analyseFile(file);
+      if (analysis.parseError !== undefined) {
+        problems.push(`${repoPath}: cannot parse: ${analysis.parseError}`);
+        return;
+      }
+      if (hasClientDirective(analysis))
+        problems.push(`${repoPath}: renderer module declares 'use client'`);
+      for (const read of analysis.envReads)
+        problems.push(`${repoPath}: renderer reads env ${read.text}`);
+      for (const name of analysis.dbUrlMentions)
+        problems.push(`${repoPath}: renderer mentions ${name}`);
+      for (const construct of analysis.constructs)
+        problems.push(
+          `${repoPath}: renderer uses ${construct.kind}: ${construct.description}`,
+        );
+      for (const specifier of specifiersOf(analysis)) {
+        if (specifier.startsWith(".")) continue;
+        if (
+          !RENDERER_RUNTIME_PACKAGES.includes(specifier) &&
+          !RENDERER_TYPE_PACKAGES.includes(specifier)
+        )
+          problems.push(
+            `${repoPath}: renderer imports unlisted package ${specifier}`,
+          );
+      }
+    },
+  );
+
+  // 2. Runtime imports only: the closure must not rest on erased type imports.
+  const runtimeClosure = walk(
+    (file) => {
+      try {
+        return runtimeImports(file);
+      } catch (error) {
+        problems.push(`${toRepoPath(file)}: cannot parse: ${String(error)}`);
+        return [];
+      }
+    },
+    (file, repoPath) => {
+      let specifiers: string[] = [];
+      try {
+        specifiers = runtimeImports(file);
+      } catch {
+        return; // already reported
+      }
+      for (const specifier of specifiers) {
+        if (specifier.startsWith(".")) continue;
+        packages.add(specifier);
+        if (!RENDERER_RUNTIME_PACKAGES.includes(specifier))
+          problems.push(
+            `${repoPath}: renderer imports ${specifier} at runtime, not in the runtime package list`,
+          );
+      }
+    },
+  );
+
+  return {
+    closure,
+    runtimeClosure,
+    runtimePackages: [...packages].sort(),
+    problems: [...new Set(problems)],
+  };
+}
+
+test("S2: the renderer facade passes the app-zone S1 policy as an independent root", () => {
+  const rendererRoot = path.join(repoConfig.root, RENDERER_ENTRY);
+  assert.ok(existsSync(rendererRoot), RENDERER_ENTRY);
+  // Analysed as a Server Component entry would be: no client directive, so app zone.
+  assert.equal(hasClientDirective(analyseFile(rendererRoot)), false);
+  assert.deepEqual(collectViolations([rendererRoot], repoConfig), []);
+});
+
+test("S2: the real renderer closure is exactly its allowlist, through runtime imports", () => {
+  const scan = scanRenderer(repoConfig.root, RENDERER_ENTRY);
+  assert.deepEqual(scan.problems, []);
+  // Parsing, policy, URL validation and React conversion are all reached...
+  assert.deepEqual(scan.closure, [...RENDERER_MODULES].sort());
+  // ...by real runtime imports, not only by type imports erased at compile time.
+  assert.deepEqual(scan.runtimeClosure, [...RENDERER_MODULES].sort());
+  assert.deepEqual(scan.runtimePackages, [...RENDERER_RUNTIME_PACKAGES].sort());
+});
+
+test("S2: the renderer closure reaches neither T2, D03, PostgreSQL nor secrets", () => {
+  const scan = scanRenderer(repoConfig.root, RENDERER_ENTRY);
+  for (const module of scan.closure) {
+    assert.ok(!T2_ALLOWED_MODULES.includes(module), module);
+    assert.ok(
+      !RENDERER_FORBIDDEN_PREFIXES.some((p) => module.startsWith(p)),
+      module,
+    );
+    const analysis = analyseFile(path.join(repoConfig.root, module));
+    assert.deepEqual(analysis.envReads, [], module);
+    assert.deepEqual([...envNamesOf(analysis)], [], module);
+    assert.deepEqual(analysis.constructs, [], module);
+    for (const specifier of specifiersOf(analysis))
+      assert.ok(
+        !FORBIDDEN_PACKAGES.includes(packageNameOf(specifier)) &&
+          !T2_ALLOWED_PACKAGES.includes(specifier) &&
+          !specifier.startsWith("node:"),
+        `${module}: ${specifier}`,
+      );
+  }
+});
+
+// Self-checks: the renderer policy fails when it should.
+function scanSyntheticRenderer(files: Record<string, string>): RendererScan {
+  const tmp = mkdtempSync(path.join(tmpdir(), "renderer-"));
+  try {
+    for (const [relative, content] of Object.entries(files)) {
+      const absolute = path.join(tmp, relative);
+      mkdirSync(path.dirname(absolute), { recursive: true });
+      writeFileSync(absolute, content);
+    }
+    return scanRenderer(tmp, RENDERER_ENTRY);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+const RENDERER_FIXTURE: Record<string, string> = {
+  "src/markdown/render-section.ts":
+    'import { createElement } from "react";\nimport { toSafeSectionTree } from "./section-tree.js";\nexport const render = (m: string) => createElement("p", null, String(toSafeSectionTree(m)));\n',
+  "src/markdown/section-tree.ts":
+    'import { fromMarkdown } from "mdast-util-from-markdown";\nimport type { Root } from "mdast";\nimport { isAllowedLinkDestination } from "./link-destination.js";\nexport const toSafeSectionTree = (m: string): Root | boolean => isAllowedLinkDestination(m) && fromMarkdown(m);\n',
+  "src/markdown/link-destination.ts":
+    "export const isAllowedLinkDestination = (u: string) => u.length > 0;\n",
+};
+
+test("S2 self-check: the minimal renderer fixture passes", () => {
+  const scan = scanSyntheticRenderer(RENDERER_FIXTURE);
+  assert.deepEqual(scan.problems, []);
+  assert.deepEqual(scan.runtimeClosure, [...RENDERER_MODULES].sort());
+});
+
+test("S2 self-check: reaching the D03 engine, T2, a repository or the database fails", () => {
+  for (const [specifier, target] of [
+    ["../editorial/parse.js", "src/editorial/parse.ts"],
+    [
+      "../services/public-publications.js",
+      "src/services/public-publications.ts",
+    ],
+    [
+      "../repositories/public-database.js",
+      "src/repositories/public-database.ts",
+    ],
+    ["../../db/public-views.js", "db/public-views.ts"],
+  ] as const) {
+    const scan = scanSyntheticRenderer({
+      ...RENDERER_FIXTURE,
+      [target]: "export const x = 1;\n",
+      "src/markdown/link-destination.ts": `import { x } from "${specifier}";\nexport const isAllowedLinkDestination = (u: string) => u.length > x;\n`,
+    });
+    assert.ok(
+      scan.problems.some((p) => p.includes(`forbidden ${target}`)),
+      `${specifier}: ${JSON.stringify(scan.problems)}`,
+    );
+  }
+});
+
+test("S2 self-check: a new unlisted helper is not authorized by omission", () => {
+  const scan = scanSyntheticRenderer({
+    ...RENDERER_FIXTURE,
+    "src/markdown/helper.ts": "export const h = 1;\n",
+    "src/markdown/link-destination.ts":
+      'import { h } from "./helper.js";\nexport const isAllowedLinkDestination = (u: string) => u.length > h;\n',
+  });
+  assert.ok(
+    scan.problems.some((p) => p.includes("unlisted src/markdown/helper.ts")),
+    JSON.stringify(scan.problems),
+  );
+});
+
+test("S2 self-check: database packages, Node built-ins and unlisted packages fail", () => {
+  for (const specifier of ["pg", "drizzle-orm", "node:fs", "dotenv", "yaml"]) {
+    const scan = scanSyntheticRenderer({
+      ...RENDERER_FIXTURE,
+      "src/markdown/link-destination.ts": `import x from "${specifier}";\nexport const isAllowedLinkDestination = (u: string) => u.length > 0 && Boolean(x);\n`,
+    });
+    assert.ok(
+      scan.problems.some((p) => p.includes(`package ${specifier}`)),
+      `${specifier}: ${JSON.stringify(scan.problems)}`,
+    );
+  }
+});
+
+test("S2 self-check: environment reads, secret mentions, constructs and client directives fail", () => {
+  for (const [label, source, expected] of [
+    [
+      "env",
+      "export const isAllowedLinkDestination = () => process.env.NODE_ENV;\n",
+      "reads env",
+    ],
+    [
+      "db url",
+      'export const isAllowedLinkDestination = () => "APP_DATABASE_URL";\n',
+      "mentions APP_DATABASE_URL",
+    ],
+    [
+      "eval",
+      "export const isAllowedLinkDestination = (u: string) => eval(u);\n",
+      "uses eval",
+    ],
+    [
+      "client",
+      '"use client";\nexport const isAllowedLinkDestination = () => true;\n',
+      "declares 'use client'",
+    ],
+  ] as const) {
+    const scan = scanSyntheticRenderer({
+      ...RENDERER_FIXTURE,
+      "src/markdown/link-destination.ts": source,
+    });
+    assert.ok(
+      scan.problems.some((p) => p.includes(expected)),
+      `${label}: ${JSON.stringify(scan.problems)}`,
+    );
+  }
+});
+
+test("S2 self-check: a closure held only by type imports is not a runtime closure", () => {
+  const scan = scanSyntheticRenderer({
+    ...RENDERER_FIXTURE,
+    "src/markdown/render-section.ts":
+      'import { createElement } from "react";\nimport type { toSafeSectionTree } from "./section-tree.js";\nexport type T = typeof toSafeSectionTree;\nexport const render = () => createElement("p");\n',
+  });
+  // The S1 view still sees every module, the runtime view does not.
+  assert.deepEqual(scan.closure, [...RENDERER_MODULES].sort());
+  assert.deepEqual(scan.runtimeClosure, [RENDERER_ENTRY]);
 });
 
 // --- Self-checks: the guard is not vacuous --------------------------------
