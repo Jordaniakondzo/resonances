@@ -112,7 +112,7 @@ package-lock.json     Versions verrouillées
 
 ### Prérequis
 
-- **Node.js 24 ou supérieur** et npm ; environnement validé avec Node 24.15.0 et npm 11.12.1.
+- **Node.js 24.11.0 ou supérieur** (`engines.node`, exigé par `@babel/parser`, outil de la garde de frontière Web) et npm ; environnement validé avec Node 24.15.0 et npm 11.12.1.
 - **PostgreSQL 18** pour reproduire les tests, validés sur 18.6.
 - Pour la suite PostgreSQL complète : une instance de test **exclusivement dédiée** et un rôle **superutilisateur** de test (les sondes du catalogue et le verrou sur `pg_auth_members` l'exigent ; voir [Instance PostgreSQL de test](docs/RESONANCES-V1-DATA-CORE.md#instance-postgresql-de-test)). Ces privilèges concernent l'infrastructure de tests seulement, pas les rôles applicatifs ni la production ([provisionnement ADR-B1](docs/operations/ADR-B1-ROLE-PROVISIONING.md)).
 
@@ -144,7 +144,7 @@ npm run start        # sert le build de production
 - Les polices (Inter 400/500, Playfair Display 500/700) sont téléchargées depuis Google Fonts **au build** par `next/font` ; un build hors ligne échoue tant qu’elles ne sont pas disponibles.
 - `typecheck` vérifie le contexte Node (`tsconfig.json`), `typecheck:web` le contexte Web (`tsconfig.web.json`, types générés par `next typegen`) ; `typecheck:all` exécute les deux.
 - Le socle Web ne se connecte pas encore à PostgreSQL. T2 fournit la couche de lecture publique (`src/services/public-publications.ts`, `src/repositories/public-*.ts`) qui lit `APP_DATABASE_URL` côté serveur avec le rôle `resonances_app_reader`, qui ne lit que les vues `public_read` ([procédure](docs/operations/PUBLIC-READER-PROVISIONING.md) : rôles avant la migration 0002, vérification après activation de LOGIN) ; aucune page ne l’appelle encore (T4).
-- Les fichiers de `src/app/` ne doivent pas importer le moteur d’import, les scripts, les migrations ni un pilote PostgreSQL : `test:web-boundaries` (source) et `check:client-bundle` (après `build:web`) le contrôlent.
+- Les fichiers de `src/app/` ne doivent pas importer le moteur d’import, les scripts, les migrations ni un pilote PostgreSQL, sauf via l’unique point d’entrée serveur `src/services/public-publications.ts` (T4-P2-D01) ; aucun Client Component n’y a accès, et seul `src/app/error.tsx` est autorisé à être client : `test:web-boundaries` (source ; exécute aussi `tests/web-resolve-aliases.test.ts`, qui contrôle les alias Turbopack des imports `.js` de T2) et `check:client-bundle` (après `build:web`) le contrôlent. Détails et limites : [notes S1](docs/RESONANCES-V1-T4-S1-NOTES.md).
 
 ### Versions retenues (T1)
 

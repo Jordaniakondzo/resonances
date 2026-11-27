@@ -1,0 +1,27 @@
+.block {
+  display: grid;
+  gap: var(--space-2);
+  max-width: var(--measure-reading);
+}
+
+.title {
+  font-size: var(--text-h1);
+}
+
+/* The heading receives programmatic focus on mount: keep the indicator visible whatever
+   the browser's :focus-visible heuristic decides for script-driven focus. */
+.title:focus {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.retry {
+  min-height: 44px;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-night);
+  border-radius: 4px;
+  background: var(--color-night);
+  color: var(--color-surface);
+  font: inherit;
+  cursor: pointer;
+}
