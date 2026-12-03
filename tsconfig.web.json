@@ -19,6 +19,8 @@
   "include": [
     "next-env.d.ts",
     "src/app/**/*",
+    "src/components/**/*",
+    "tests/web/**/*",
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts"
   ],

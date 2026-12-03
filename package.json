@@ -14,7 +14,7 @@
     "start": "next start",
     "typecheck:web": "next typegen && tsc --noEmit -p tsconfig.web.json",
     "typecheck:all": "npm run typecheck && npm run typecheck:web",
-    "test": "tsx --test tests/*.test.ts",
+    "test": "tsx --test tests/*.test.ts && npm run test:web-presentation",
     "db:generate": "drizzle-kit generate",
     "db:check": "drizzle-kit check",
     "db:migrate": "tsx scripts/migrate.ts",
@@ -23,6 +23,7 @@
     "test:editorial": "tsx --test tests/editorial.test.ts",
     "test:t3-dataset": "tsx --test tests/t3-dataset.pg.test.ts",
     "check:client-bundle": "tsx scripts/check-client-bundle.ts",
+    "test:web-presentation": "tsx --tsconfig tsconfig.web.json --import ./tests/web/register-css-modules.mjs --test tests/web/*.test.tsx",
     "test:web-boundaries": "tsx --test tests/web-boundaries.test.ts tests/web-resolve-aliases.test.ts"
   },
   "dependencies": {

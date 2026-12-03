@@ -43,8 +43,13 @@
   --space-6: 6rem;
 
   --measure-reading: 68ch;
-  --page-gutter: clamp(1rem, 4vw, 2.5rem);
-  --page-max-width: 72rem;
+  --page-gutter: clamp(
+    1.25rem,
+    4vw,
+    2.5rem
+  ); /* 20px minimum on mobile (S3-D10) */
+  --page-max-width: 85rem; /* 1360px (S3-D10) */
+  --radius-image: 8px;
 
   --focus-ring: 3px solid var(--color-night);
   --focus-offset: 3px;

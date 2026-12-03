@@ -36,6 +36,12 @@ import {
 //   client   Client Components ("use client") and everything they import.
 //            They must never reach the T2 entry point, its closure or any
 //            database package.
+//   presentation  Server presentation components under src/components/ (T4-P3/S3,
+//            S3-D12). Same policy as the app zone, plus: they never reach the T2
+//            entry point or any T2 module, not even through a helper or a type-only
+//            import. Routes are the only public consumers of T2; components receive
+//            plain props. Every file under src/components/ is a root of its own, so
+//            it is checked even while no route imports it.
 //
 // This is a source-level check; the built client bundle is scanned by
 // scripts/check-client-bundle.ts after `npm run build:web`.
@@ -59,6 +65,10 @@ const PUBLIC_ENV_READER = "src/repositories/public-database.ts";
 
 // The only file under src/app/ allowed to be a Client Component (T4-P2-D02).
 const CLIENT_COMPONENT_ALLOWLIST = ["src/app/error.tsx"];
+
+// Source trees in which a "use client" directive is only accepted when the file is in
+// the allowlist above (S3-D12 extends the rule from src/app/ to src/components/).
+const CLIENT_RESTRICTED_PREFIXES = ["src/app/", "src/components/"];
 
 // Repository paths (relative to the root, with "/" separators) that the Web app must never reach.
 const FORBIDDEN_PATH_PREFIXES = [
@@ -111,7 +121,7 @@ const ALLOWED_ENV_NAMES = [/^NODE_ENV$/, /^NEXT_RUNTIME$/, /^NEXT_PUBLIC_\w+$/];
 const SENSITIVE_ENV_NAME =
   /DATABASE|POSTGRES|^PG|PASSWORD|SECRET|TOKEN|CREDENTIAL|CONNECTION|_DSN$|PRIVATE_KEY|API_KEY/i;
 
-const ALL_ZONES = ["app", "t2", "client"] as const;
+const ALL_ZONES = ["app", "t2", "client", "presentation"] as const;
 
 // Zones in which each sensitive construct found by the analysis is rejected.
 // The T2 closure is the strictest: four known modules that need none of these.
@@ -136,7 +146,7 @@ const CONSTRUCT_POLICY: Record<ConstructKind, readonly Zone[]> = {
 
 const SOURCE_EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".mjs"];
 
-type Zone = "app" | "t2" | "client";
+type Zone = "app" | "t2" | "client" | "presentation";
 
 interface ScanConfig {
   root: string;
@@ -269,6 +279,9 @@ function collectViolations(
   config: ScanConfig,
   // Modules always analysed as the T2 zone, even when no page imports them yet.
   t2Roots: string[] = [],
+  // Presentation components (src/components/), always analysed as the presentation
+  // zone, even when no route imports them yet (S3-D12).
+  presentationRoots: string[] = [],
 ): Violation[] {
   const toRepoPath = (absolute: string) =>
     path.relative(config.root, absolute).split(path.sep).join("/");
@@ -296,6 +309,13 @@ function collectViolations(
     queue.push({ file, zone });
   }
   for (const file of t2Roots) queue.push({ file, zone: "t2" });
+  for (const file of presentationRoots) {
+    // A root that declares "use client" is analysed (and rejected) as a client module.
+    const zone = hasClientDirective(analysisOf(file))
+      ? "client"
+      : "presentation";
+    queue.push({ file, zone });
+  }
 
   while (queue.length > 0) {
     const { file, zone } = queue.pop()!;
@@ -310,7 +330,9 @@ function collectViolations(
     // and is only accepted in the explicit allowlist (when under src/app/).
     if (hasClientDirective(analysis)) {
       if (
-        repoPath.startsWith("src/app/") &&
+        CLIENT_RESTRICTED_PREFIXES.some((prefix) =>
+          repoPath.startsWith(prefix),
+        ) &&
         !config.clientAllowlist.includes(repoPath)
       ) {
         violations.push({
@@ -359,6 +381,20 @@ function collectViolations(
         continue;
       }
 
+      // Presentation components never reach T2, directly or through a helper: the
+      // routes read the data and pass plain props (S3-D01).
+      if (
+        zone === "presentation" &&
+        (resolvedPath === config.t2Entry ||
+          config.t2Allowed.includes(resolvedPath))
+      ) {
+        violations.push({
+          file: repoPath,
+          detail: `presentation component reaches the T2 module ${resolvedPath}`,
+        });
+        continue;
+      }
+
       if (resolvedPath === config.t2Entry) {
         if (zone === "client") {
           violations.push({
@@ -394,6 +430,7 @@ const repoConfig: ScanConfig = {
 };
 
 const appDir = path.join(repoConfig.root, "src", "app");
+const componentsDir = path.join(repoConfig.root, "src", "components");
 
 // --- Real repository -------------------------------------------------------
 
@@ -475,6 +512,58 @@ test("only allowlisted files under src/app declare a client directive", () => {
       CLIENT_COMPONENT_ALLOWLIST.includes(file),
       `${file} must not be a Client Component`,
     );
+  }
+});
+
+// --- Presentation components (T4-P3/S3, S3-D12) ------------------------------
+
+test("S3: every file under src/components is a presentation root and passes the policy", () => {
+  const roots = listSourceFiles(componentsDir);
+  assert.ok(roots.length > 0, "expected source files under src/components");
+  assert.deepEqual(collectViolations([], repoConfig, [], roots), []);
+});
+
+test("S3: the app routes and the components pass together, as the build sees them", () => {
+  const entries = listSourceFiles(appDir);
+  const roots = listSourceFiles(componentsDir);
+  assert.deepEqual(collectViolations(entries, repoConfig, [], roots), []);
+});
+
+test("S3: no file under src/components declares a client directive", () => {
+  const clientFiles = listSourceFiles(componentsDir)
+    .filter((file) => hasClientDirective(analyseFile(file)))
+    .map((file) =>
+      path.relative(repoConfig.root, file).split(path.sep).join("/"),
+    );
+  assert.deepEqual(clientFiles, []);
+});
+
+test("S3: a component's relative imports stay inside src/components, the S2 facade or stylesheets", () => {
+  // Independent of the zone logic above: an explicit allowlist of resolved
+  // destinations, which also covers type-only imports (T2 DTOs are never imported
+  // by components: they declare their own minimal props, S3-D01).
+  const allowedFacade = path.join(
+    repoConfig.root,
+    "src",
+    "markdown",
+    "render-section.ts",
+  );
+  for (const file of listSourceFiles(componentsDir)) {
+    const analysis = analyseFile(file);
+    assert.equal(analysis.parseError, undefined, file);
+    for (const specifier of specifiersOf(analysis)) {
+      if (!specifier.startsWith(".")) continue;
+      if (specifier.endsWith(".css")) continue;
+      const resolved = resolveRelative(file, specifier);
+      assert.ok(resolved, `${file}: cannot resolve ${specifier}`);
+      const insideComponents = !path
+        .relative(componentsDir, resolved)
+        .startsWith("..");
+      assert.ok(
+        insideComponents || resolved === allowedFacade,
+        `${file} imports ${specifier}`,
+      );
+    }
   }
 });
 
@@ -867,7 +956,16 @@ function scanSynthetic(files: Record<string, string>): Violation[] {
     const t2Roots = [path.join(tmp, T2_ENTRY)].filter((file) =>
       existsSync(file),
     );
-    return collectViolations(entries, { ...repoConfig, root: tmp }, t2Roots);
+    // And every file under src/components is a presentation root (S3-D12).
+    const presentationRoots = listSourceFiles(
+      path.join(tmp, "src", "components"),
+    );
+    return collectViolations(
+      entries,
+      { ...repoConfig, root: tmp },
+      t2Roots,
+      presentationRoots,
+    );
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -2050,4 +2148,196 @@ test("env tokens: legitimate accesses and look-alikes in strings, comments and r
     }),
     [],
   );
+});
+
+// --- Presentation components: synthetic positive and negative cases (S3-D12) ---
+
+const SERVER_COMPONENT = "export function Card() {\n  return <p>card</p>;\n}\n";
+const COMPONENT_PAGE =
+  'import { Card } from "../components/gallery/Card.js";\nexport default () => <Card />;\n';
+
+// The S2 facade stand-in: same path as the real one, inside the synthetic project.
+const S2_FACADE_FIXTURE: Record<string, string> = {
+  "src/markdown/render-section.ts":
+    "export function renderMarkdownSection(markdown: string | null) {\n  return { content: markdown, issues: [] };\n}\n",
+};
+
+test("S3: a conforming Server Component under src/components passes (positive case)", () => {
+  assert.deepEqual(
+    scanSynthetic({
+      "src/components/gallery/Card.tsx": SERVER_COMPONENT,
+      "src/app/page.tsx": COMPONENT_PAGE,
+    }),
+    [],
+  );
+});
+
+test("S3: a component using the S2 facade passes (positive case)", () => {
+  assert.deepEqual(
+    scanSynthetic({
+      ...S2_FACADE_FIXTURE,
+      "src/components/editorial/Section.tsx":
+        'import { renderMarkdownSection } from "../../markdown/render-section.js";\nexport function Section({ md }: { md: string | null }) {\n  return <div>{renderMarkdownSection(md).content}</div>;\n}\n',
+    }),
+    [],
+  );
+});
+
+test("S3: a Client Component under src/components is rejected, imported or not", () => {
+  const client =
+    '"use client";\nexport function Card() {\n  return <p />;\n}\n';
+  // Not imported by any route: the independent root still catches it.
+  const alone = scanSynthetic({ "src/components/gallery/Card.tsx": client });
+  assert.equal(alone.length, 1, JSON.stringify(alone));
+  assert.equal(alone[0]!.file, "src/components/gallery/Card.tsx");
+  assert.match(alone[0]!.detail, CLIENT_REJECTED);
+  // Imported by a Server Component route: still rejected.
+  const imported = scanSynthetic({
+    "src/components/gallery/Card.tsx": client,
+    "src/app/page.tsx": COMPONENT_PAGE,
+  });
+  assert.ok(
+    imported.some(
+      (v) =>
+        v.file === "src/components/gallery/Card.tsx" &&
+        CLIENT_REJECTED.test(v.detail),
+    ),
+    JSON.stringify(imported),
+  );
+});
+
+test("S3: every directive variant covered by S1 is detected under src/components", () => {
+  for (const c of PROLOGUE_CASES) {
+    const violations = scanSynthetic({
+      "src/components/gallery/Card.tsx": c.prologue + SERVER_COMPONENT,
+    });
+    if (c.client)
+      assert.ok(
+        violations.some((v) => CLIENT_REJECTED.test(v.detail)),
+        `${c.label}: ${JSON.stringify(violations)}`,
+      );
+    else assert.deepEqual(violations, [], c.label);
+  }
+});
+
+test("S3: the error.tsx allowlist does not extend to a component of the same name", () => {
+  const violations = scanSynthetic({
+    "src/components/error.tsx": '"use client";\nexport default () => null;\n',
+  });
+  assert.equal(violations.length, 1, JSON.stringify(violations));
+  assert.match(violations[0]!.detail, CLIENT_REJECTED);
+});
+
+test("S3: a component importing a private D03 module is rejected", () => {
+  const violations = scanSynthetic({
+    "src/editorial/import-writer.ts": "export const w = 1;\n",
+    "src/components/gallery/Card.tsx":
+      'import { w } from "../../editorial/import-writer.js";\nexport const Card = () => <p>{w}</p>;\n',
+  });
+  assert.ok(
+    violations.some((v) => /imports forbidden module/.test(v.detail)),
+    JSON.stringify(violations),
+  );
+});
+
+test("S3: a component importing pg or a Node built-in that hands over the environment is rejected", () => {
+  for (const specifier of ["pg", "node:process", "node:child_process"]) {
+    const violations = scanSynthetic({
+      "src/components/gallery/Card.tsx": `import x from "${specifier}";\nexport const Card = () => <p>{String(x)}</p>;\n`,
+    });
+    assert.ok(violations.length > 0, specifier);
+  }
+});
+
+test("S3: a component reading a sensitive environment variable is rejected", () => {
+  const violations = scanSynthetic({
+    "src/components/gallery/Card.tsx":
+      "export const Card = () => <p>{process.env.APP_DATABASE_URL}</p>;\n",
+  });
+  assert.ok(
+    violations.some((v) => /APP_DATABASE_URL/.test(v.detail)),
+    JSON.stringify(violations),
+  );
+  const unresolved = scanSynthetic({
+    "src/components/gallery/Card.tsx":
+      "export const Card = (k: string) => <p>{process.env[k]}</p>;\n",
+  });
+  assert.ok(unresolved.length > 0);
+});
+
+test("S3: a component importing the T2 entry is rejected, even though a route may", () => {
+  const component =
+    'import { read } from "../../services/public-publications.js";\nexport const Card = () => <p>{String(read)}</p>;\n';
+  const violations = scanSynthetic({
+    ...T2_FIXTURE,
+    "src/components/gallery/Card.tsx": component,
+  });
+  assert.ok(
+    violations.some(
+      (v) =>
+        v.file === "src/components/gallery/Card.tsx" &&
+        /presentation component reaches the T2 module/.test(v.detail),
+    ),
+    JSON.stringify(violations),
+  );
+  // The same import from a route stays legitimate (positive control).
+  assert.deepEqual(
+    scanSynthetic({
+      ...T2_FIXTURE,
+      "src/app/page.tsx":
+        'import { read } from "../services/public-publications.js";\nexport default () => read();\n',
+    }),
+    [],
+  );
+});
+
+test("S3: a component reaching T2 through a helper, a type-only import or a repository is rejected", () => {
+  const cases: Record<string, Record<string, string>> = {
+    "indirect through a helper under src/components": {
+      "src/components/gallery/Card.tsx":
+        'import { h } from "./helper.js";\nexport const Card = () => <p>{String(h)}</p>;\n',
+      "src/components/gallery/helper.ts":
+        'import { read } from "../../services/public-publications.js";\nexport const h = read;\n',
+    },
+    "type-only import of the T2 entry": {
+      "src/components/gallery/Card.tsx":
+        'import type { read } from "../../services/public-publications.js";\nexport const Card = (p: { r: typeof read }) => <p>{String(p)}</p>;\n',
+    },
+    "repository module": {
+      "src/components/gallery/Card.tsx":
+        'import { repo } from "../../repositories/public-publications.js";\nexport const Card = () => <p>{String(repo)}</p>;\n',
+    },
+    "T2 database module": {
+      "src/components/gallery/Card.tsx":
+        'import { getPublicDb } from "../../repositories/public-database.js";\nexport const Card = () => <p>{String(getPublicDb)}</p>;\n',
+    },
+  };
+  for (const [label, files] of Object.entries(cases)) {
+    const violations = scanSynthetic({ ...T2_FIXTURE, ...files });
+    assert.ok(
+      violations.some((v) =>
+        /presentation component reaches the T2 module/.test(v.detail),
+      ),
+      `${label}: ${JSON.stringify(violations)}`,
+    );
+  }
+});
+
+test("S3: a route importing a conforming component, and the T2 service, passes", () => {
+  assert.deepEqual(
+    scanSynthetic({
+      ...T2_FIXTURE,
+      "src/components/gallery/Card.tsx": SERVER_COMPONENT,
+      "src/app/galerie/page.tsx":
+        'import { read } from "../../services/public-publications.js";\nimport { Card } from "../../components/gallery/Card.js";\nexport default () => <Card key={String(read)} />;\n',
+    }),
+    [],
+  );
+});
+
+test("S3: a component with an unparsable body is reported, never skipped", () => {
+  const violations = scanSynthetic({
+    "src/components/gallery/Card.tsx": "export const = ;\n",
+  });
+  assert.ok(violations.some((v) => /cannot parse/.test(v.detail)));
 });

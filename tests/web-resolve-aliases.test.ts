@@ -178,6 +178,8 @@ test("the Turbopack aliases cover the Web graph exactly, without collision", () 
   // and the Markdown renderer facade (S2-D03), for the same reason.
   const entries = [
     ...listSourceFiles(path.join(root, "src", "app")),
+    // Presentation components are roots too (S3-D12), routed or not.
+    ...listSourceFiles(path.join(root, "src", "components")),
     path.join(root, "src", "services", "public-publications.ts"),
     path.join(root, RENDERER_ENTRY),
   ];
@@ -242,6 +244,22 @@ test("S2: the renderer facade, analysed alone, needs exactly its two aliases", (
     'missing alias for "./section-tree.js"',
     'missing alias for "./link-destination.js"',
   ]);
+});
+
+test("S3: components use extensionless imports, so they need no alias of their own", () => {
+  const componentEntries = listSourceFiles(
+    path.join(root, "src", "components"),
+  );
+  assert.ok(componentEntries.length > 0);
+  const { occurrences, unparsable } = collectJsSpecifiers(
+    root,
+    componentEntries,
+  );
+  assert.deepEqual(unparsable, []);
+  assert.deepEqual(
+    occurrences.filter((o) => o.importer.startsWith("src/components/")),
+    [],
+  );
 });
 
 test("S2: the T2 and renderer graphs need disjoint alias sets", () => {

@@ -1,0 +1,83 @@
+/* Editorial sections (S3-D05 / S3-D10). Markdown element styles are scoped to .prose,
+   inside this one reading context: no global element rule is touched. */
+.section {
+  display: grid;
+  gap: var(--space-2);
+  max-width: var(--measure-reading);
+  min-width: 0;
+}
+
+.heading {
+  font-size: var(--text-h2);
+  font-weight: var(--weight-heading-strong);
+}
+
+.unavailable {
+  color: var(--color-text-secondary);
+}
+
+.prose {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+/* Headings inside a section start at h3 (the renderer demotes them): quieter than H2. */
+.prose h3,
+.prose h4,
+.prose h5,
+.prose h6 {
+  font-size: var(--text-h3);
+  font-weight: var(--weight-heading);
+  margin-top: var(--space-1);
+}
+
+.prose h5,
+.prose h6 {
+  font-size: var(--text-body);
+  font-family: var(--font-body);
+  font-weight: var(--weight-medium);
+}
+
+.prose ul,
+.prose ol {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding-inline-start: 1.5rem;
+}
+
+.prose blockquote {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding-inline-start: var(--space-2);
+  border-inline-start: 3px solid var(--color-accent-soft);
+  color: var(--color-text-secondary);
+}
+
+.prose pre {
+  margin: 0;
+  padding: var(--space-2);
+  overflow-x: auto; /* a code block scrolls on its own, the page never does */
+  border-radius: var(--radius-image);
+  background: var(--color-background-secondary);
+  font-size: var(--text-ui);
+  line-height: 1.5;
+}
+
+.prose code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9em;
+}
+
+.prose hr {
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.prose a {
+  overflow-wrap: anywhere;
+}

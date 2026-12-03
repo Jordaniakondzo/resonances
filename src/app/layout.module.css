@@ -27,6 +27,32 @@
   border-bottom: 1px solid var(--color-border);
 }
 
+/* Site name on the left, navigation on the right; wraps instead of overflowing at 320px. */
+.headerInner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+}
+
+.navList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 44px-high touch target. */
+.navLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  font-size: var(--text-ui);
+}
+
 .siteName {
   font-family: var(--font-heading);
   font-weight: var(--weight-heading-strong);

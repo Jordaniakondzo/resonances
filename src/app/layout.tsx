@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { Inter, Playfair_Display } from "next/font/google";
 import type { ReactNode } from "react";
 
@@ -38,8 +39,29 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           Aller au contenu
         </a>
         <header className={styles.header}>
-          <div className={styles.container}>
+          <div className={`${styles.container} ${styles.headerInner}`}>
             <p className={styles.siteName}>Résonances</p>
+            {/* Minimal public navigation (S3-D07): only pages that exist. A Server
+                Component: no current-page state, hence no client code. Links are not
+                prefetched: nothing is loaded before the visitor chooses it. */}
+            <nav aria-label="Navigation principale">
+              <ul className={styles.navList} role="list">
+                <li>
+                  <Link href="/" prefetch={false} className={styles.navLink}>
+                    Accueil
+                  </Link>
+                </li>
+                <li>
+                  <Link
+                    href="/galerie"
+                    prefetch={false}
+                    className={styles.navLink}
+                  >
+                    Galerie
+                  </Link>
+                </li>
+              </ul>
+            </nav>
           </div>
         </header>
         <main id="contenu" className={styles.main}>

@@ -125,6 +125,7 @@ npm run typecheck:all
 npm run build:web
 npm run check:client-bundle
 npm run test:web-boundaries
+npm run test:web-presentation
 npm run format:check
 npm run db:check
 npm run db:verify
@@ -143,17 +144,18 @@ npm run start        # sert le build de production
 
 - Les polices (Inter 400/500, Playfair Display 500/700) sont téléchargées depuis Google Fonts **au build** par `next/font` ; un build hors ligne échoue tant qu’elles ne sont pas disponibles.
 - `typecheck` vérifie le contexte Node (`tsconfig.json`), `typecheck:web` le contexte Web (`tsconfig.web.json`, types générés par `next typegen`) ; `typecheck:all` exécute les deux.
-- Le socle Web ne se connecte pas encore à PostgreSQL. T2 fournit la couche de lecture publique (`src/services/public-publications.ts`, `src/repositories/public-*.ts`) qui lit `APP_DATABASE_URL` côté serveur avec le rôle `resonances_app_reader`, qui ne lit que les vues `public_read` ([procédure](docs/operations/PUBLIC-READER-PROVISIONING.md) : rôles avant la migration 0002, vérification après activation de LOGIN) ; aucune page ne l’appelle encore (T4).
-- Les fichiers de `src/app/` ne doivent pas importer le moteur d’import, les scripts, les migrations ni un pilote PostgreSQL, sauf via l’unique point d’entrée serveur `src/services/public-publications.ts` (T4-P2-D01) ; aucun Client Component n’y a accès, et seul `src/app/error.tsx` est autorisé à être client : `test:web-boundaries` (source ; exécute aussi `tests/web-resolve-aliases.test.ts`, qui contrôle les alias Turbopack des imports `.js` de T2) et `check:client-bundle` (après `build:web`) le contrôlent. Détails et limites : [notes S1](docs/RESONANCES-V1-T4-S1-NOTES.md).
+- Le socle Web ne se connecte pas encore à PostgreSQL. T2 fournit la couche de lecture publique (`src/services/public-publications.ts`, `src/repositories/public-*.ts`) qui lit `APP_DATABASE_URL` côté serveur avec le rôle `resonances_app_reader`, qui ne lit que les vues `public_read` ([procédure](docs/operations/PUBLIC-READER-PROVISIONING.md) : rôles avant la migration 0002, vérification après activation de LOGIN) ; seules les routes publiques `/galerie` et `/galerie/[slug]` (T4-P3/S3) l’appellent ; elles sont toujours rendues dynamiquement et ne lisent rien au build.
+- Les fichiers de `src/app/` ne doivent pas importer le moteur d’import, les scripts, les migrations ni un pilote PostgreSQL, sauf via l’unique point d’entrée serveur `src/services/public-publications.ts` (T4-P2-D01) ; aucun Client Component n’y a accès, et seul `src/app/error.tsx` est autorisé à être client : `test:web-boundaries` (source ; exécute aussi `tests/web-resolve-aliases.test.ts`, qui contrôle les alias Turbopack des imports `.js` de T2) et `check:client-bundle` (après `build:web`) le contrôlent. Cette garde couvre aussi `src/components/` (composants de présentation serveur, sans Client Component, sans accès à T2). Détails et limites : [notes S1](docs/RESONANCES-V1-T4-S1-NOTES.md).
+- Pages publiques S3 : `/galerie` (24 Publications les plus récentes) et `/galerie/[slug]`. Les médias sont servis localement depuis `/media/` (fichiers raster JPEG, PNG, WebP) via `next/image` ; toute autre destination est refusée (« Image indisponible »). `test:web-presentation` exécute les tests `.tsx` de `tests/web/` (HTML réellement rendu, sans PostgreSQL) et fait partie de `npm test`. Détails, preuves et limites : [notes S3](docs/RESONANCES-V1-T4-S3-NOTES.md).
 
 ### Versions retenues (T1)
 
-| Paquet | Version | Remarque |
-|---|---|---|
-| Next.js | 16.4.5 | stable (`latest`), Turbopack |
-| React / React DOM | 19.3.1 | |
-| `@types/react` / `@types/react-dom` | 19.3.0 | |
-| TypeScript | 7.0.2 | inchangé ; un seul compilateur |
+| Paquet                              | Version | Remarque                       |
+| ----------------------------------- | ------- | ------------------------------ |
+| Next.js                             | 16.4.5  | stable (`latest`), Turbopack   |
+| React / React DOM                   | 19.3.1  |                                |
+| `@types/react` / `@types/react-dom` | 19.3.0  |                                |
+| TypeScript                          | 7.0.2   | inchangé ; un seul compilateur |
 
 Avec TypeScript 7, Next.js 16.4.5 exécute le `tsc` natif du projet pour son contrôle de types (l’API JavaScript de TypeScript n’existe plus) et lit `typescript.tsconfigPath`, ici `tsconfig.web.json`. Les erreurs de types font échouer `next build`. Écarts connus : `next build` complète `tsconfig.web.json` (`allowJs`, `esModuleInterop`) ; `next dev` pourrait modifier `AGENTS.md`, désactivé par `agentRules: false`. ESLint n’est pas installé : dette d’outillage à traiter avant la recette finale.
 
@@ -202,6 +204,7 @@ Le README présente le projet ; les documents de référence détaillés restent
 - [Décisions techniques L0](docs/RESONANCES-V1-L0-DECISIONS.md) — décisions D01–D06 validées.
 - [Transition vers l’implémentation](docs/RESONANCES-V1-TRANSITION.md) — lots, dépendances et progression.
 - [Premier bloc de données](docs/RESONANCES-V1-DATA-CORE.md) — choix physiques, commandes, résultats des tests et limites connues.
+- [Notes S3 — pages publiques](docs/RESONANCES-V1-T4-S3-NOTES.md) — Galerie et Publication : architecture, politique média, qualification et réserves.
 - [Jeu de données T3](docs/RESONANCES-V1-T3-DATASET.md) — dataset synthétique, bootstrap des références, passage par D03 et commande `npm run test:t3-dataset`.
 
 Les commentaires du code et des scripts sont rédigés en anglais ; la documentation du projet est en français.
